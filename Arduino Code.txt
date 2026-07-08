@@ -1,0 +1,190 @@
+#include <Wire.h>
+#include <RTClib.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+// ---------------- OLED ----------------
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+
+// --------------- RTC ------------------
+RTC_DS3231 rtc;
+
+// --------------- BUTTONS --------------
+const int NEXT_BUTTON = 2;
+const int EDIT_BUTTON = 3;
+const int INC_BUTTON  = 4;
+
+// -------------- BUZZER ----------------
+const int BUZZER_PIN = 13;
+
+// -------------- ALARMS ----------------
+int alarmHour[5] = {8, 12, 15, 18, 21};
+int alarmMin[5]  = {0, 0, 0, 0, 0};
+bool alarmEnabled[5] = {1,1,1,1,1};
+
+int selectedAlarm = 0;
+bool editMode = false;   // true = editing, false = viewing
+
+unsigned long lastPress = 0;
+
+// ======================================================
+//                    BUTTON READ
+// ======================================================
+bool btnPressed(int pin) {
+  if (digitalRead(pin) == LOW && millis() - lastPress > 200) {
+    lastPress = millis();
+    return true;
+  }
+  return false;
+}
+
+// ======================================================
+//                    SHOW HOME
+// ======================================================
+void showHome(DateTime now) {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  display.setCursor(0, 0);
+  display.print("Time: ");
+  if (now.hour() < 10) display.print("0");
+  display.print(now.hour());
+  display.print(":");
+  if (now.minute() < 10) display.print("0");
+  display.print(now.minute());
+
+  display.setCursor(0, 16);
+  display.print("Date: ");
+  display.print(now.day());
+  display.print("/");
+  display.print(now.month());
+  display.print("/");
+  display.print(now.year());
+
+  display.setCursor(0, 32);
+  display.print("Next Alarm: ");
+  for (int i = 0; i < 5; i++) {
+    if (alarmEnabled[i]) {
+      if (alarmHour[i] < 10) display.print("0");
+      display.print(alarmHour[i]);
+      display.print(":");
+      if (alarmMin[i] < 10) display.print("0");
+      display.print(alarmMin[i]);
+      break;
+    }
+  }
+
+  display.setCursor(0, 48);
+  display.print(editMode ? "EDIT MODE" : "VIEW MODE");
+
+  display.display();
+}
+
+// ======================================================
+//                  SHOW ALARM MENU
+// ======================================================
+void showAlarmMenu() {
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  display.setCursor(0, 0);
+  display.print("Alarm ");
+  display.print(selectedAlarm + 1);
+
+  display.setCursor(0, 16);
+  display.print("Hour: ");
+  if (alarmHour[selectedAlarm] < 10) display.print("0");
+  display.print(alarmHour[selectedAlarm]);
+  if (editMode) display.print("  <");
+
+  display.setCursor(0, 32);
+  display.print("Min : ");
+  if (alarmMin[selectedAlarm] < 10) display.print("0");
+  display.print(alarmMin[selectedAlarm]);
+  if (editMode) display.print("  <");
+
+  display.setCursor(0, 48);
+  display.print("Enabled: ");
+  display.print(alarmEnabled[selectedAlarm] ? "Yes" : "No");
+  if (editMode) display.print("  <");
+
+  display.display();
+}
+
+// ======================================================
+//                  CHECK ALARMS
+// ======================================================
+void checkAlarms(DateTime now) {
+  for (int i = 0; i < 5; i++) {
+    if (alarmEnabled[i] &&
+        now.hour() == alarmHour[i] &&
+        now.minute() == alarmMin[i] &&
+        now.second() == 0)
+    {
+      tone(BUZZER_PIN, 2000, 2000);
+    }
+  }
+}
+
+// ======================================================
+//                    SETUP
+// ======================================================
+void setup() {
+  pinMode(NEXT_BUTTON, INPUT_PULLUP);
+  pinMode(EDIT_BUTTON, INPUT_PULLUP);
+  pinMode(INC_BUTTON, INPUT_PULLUP);
+  pinMode(BUZZER_PIN, OUTPUT);
+
+  Wire.begin();
+  Serial.begin(9600);
+
+  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println("OLED not found!");
+    for (;;);
+  }
+  display.clearDisplay();
+
+  rtc.begin();
+  if (rtc.lostPower()) {
+    rtc.adjust(DateTime(F(__DATE__), F(__TIME__)));
+  }
+}
+
+// ======================================================
+//                    LOOP
+// ======================================================
+void loop() {
+  DateTime now = rtc.now();
+  checkAlarms(now);
+
+  // --- Button Logic ---
+  if (btnPressed(NEXT_BUTTON)) {
+    if (!editMode) {
+      selectedAlarm = (selectedAlarm + 1) % 5;
+    } else {
+      alarmEnabled[selectedAlarm] = !alarmEnabled[selectedAlarm]; // Toggle enabled in edit
+    }
+  }
+
+  if (btnPressed(EDIT_BUTTON)) {
+    editMode = !editMode;
+  }
+
+  if (btnPressed(INC_BUTTON) && editMode) {
+    alarmHour[selectedAlarm]++;
+    if (alarmHour[selectedAlarm] >= 24) alarmHour[selectedAlarm] = 0;
+
+    alarmMin[selectedAlarm]++;
+    if (alarmMin[selectedAlarm] >= 60) alarmMin[selectedAlarm] = 0;
+  }
+
+  // --- Display ---
+  if (!editMode)
+    showHome(now);
+  else
+    showAlarmMenu();
+}
